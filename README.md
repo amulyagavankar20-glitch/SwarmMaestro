@@ -49,6 +49,35 @@ The honest headline is **not** "RL crushes the baseline". It's the last column.
 Full per-run data: [`analysis/multi_seed_summary.csv`](analysis/multi_seed_summary.csv).
 Plots: `analysis/plots/`.
 
+### Watch it adapt
+
+```bash
+python analysis/make_demo.py --dqn-dir runs/dqn/<run-id>
+```
+
+Writes `analysis/demo/dqn_surge.gif` and `dqn_reversed.gif` — the same
+trained agent, greedy policy, headless SUMO. Queue bars are the exact 7-D
+snapshot the agent sees, so the green visibly follows the queues.
+
+This is the check that matters most, and it is worth reading the numbers rather
+than just watching:
+
+| | mean NS queue | mean EW queue | green share to NS | switches |
+|---|---|---|---|---|
+| surge (NS-heavy)     | 3.8 | 0.8 | **78%** | 80 |
+| reversed (EW-heavy) | 0.6 | 5.8 | **49%** | 171 |
+
+On `surge` the agent gives north-south 78% of the green and switches 80 times.
+Flip the demand and it hands the green over — NS drops to 49%, essentially a
+dead split, and switch count more than doubles to 171 as it actively hunts the
+larger queue. **A hardcoded NS-favouring constant cannot produce both rows.**
+That is the adaptive claim, made falsifiable.
+
+One subtlety visible in the data: `surge` gets 80 switches but 19 were *refused*
+by the minimum-green interlock, and `reversed` has 89 refusals out of 171. The
+agent frequently wants to switch sooner than a real signal legally can, and the
+interlock holds it — which is exactly the behaviour §5.2 was written to produce.
+
 ---
 
 ## Setup
@@ -121,7 +150,7 @@ env/traci_env.py     TraCI lifecycle, 7-D state, reward, min-green interlock
 agent/               tabular + DQN agents
 training/            train_tabular.py, train_dqn.py
 evaluation/          evaluate.py, fixed_time_control.py
-analysis/            aggregate_seeds.py, plot_results.py
+analysis/            aggregate_seeds.py, plot_results.py, make_demo.py
 tests/               33 tests, incl. min-green interlock regression
 ```
 

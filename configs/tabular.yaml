@@ -1,15 +1,19 @@
-agent:
+﻿agent:
   alpha: 0.1
   gamma: 0.99
   epsilon_start: 1.0
   epsilon_min: 0.05
-  epsilon_decay: 0.998
+  # Per-update decay. An episode is 360 decision steps, so 200 episodes is
+  # 72000 updates. The previous value of 0.998 drove epsilon to the 0.05 floor
+  # within 4 episodes, leaving 196 episodes with no exploration at all.
+  # 0.99995 puts the floor at roughly episode 175 of 200.
+  epsilon_decay: 0.99995
 
 state:
   queue_buckets: [0.0, 0.25, 0.5, 0.75, 1.0]
   elapsed_buckets: [0.0, 0.33, 0.66, 1.0]
 
 training:
-  profile: "light"
+  profile: "train"
   episodes: 200
   seed: 0

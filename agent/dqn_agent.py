@@ -62,7 +62,8 @@ class DQNAgent(BaseAgent):
             self.replay_buffer.push(state, action, reward, next_state, trans_done)
             self._decay_epsilon()
         if self._transitions_seen >= self.train_start_size:
-            self._gradient_step()
+            return self._gradient_step()
+        return None
 
     def _decay_epsilon(self):
         progress = self._transitions_seen / max(self.epsilon_decay_steps, 1)
@@ -70,7 +71,7 @@ class DQNAgent(BaseAgent):
 
     def _gradient_step(self):
         if len(self.replay_buffer) < self.batch_size:
-            return
+            return None
         states, actions, rewards, next_states, dones = self.replay_buffer.sample(self.batch_size)
         states = torch.as_tensor(states, device=self.device)
         actions = torch.as_tensor(actions, device=self.device).unsqueeze(1)
@@ -88,9 +89,23 @@ class DQNAgent(BaseAgent):
         self._gradient_steps += 1
         if self._gradient_steps % self.target_sync_interval == 0:
             self.target_net.load_state_dict(self.policy_net.state_dict())
+        return float(loss.item())
 
     def sync_target(self):
         self.target_net.load_state_dict(self.policy_net.state_dict())
+
+    def mean_q_value(self):
+        """Mean max-Q over a batch of buffered states.
+
+        architecture.md section 7 names Q-values as one of the three training
+        signals to track, alongside loss and epsilon.
+        """
+        if len(self.replay_buffer) < self.batch_size:
+            return 0.0
+        states, _, _, _, _ = self.replay_buffer.sample(self.batch_size)
+        with torch.no_grad():
+            q = self.policy_net(torch.as_tensor(states, device=self.device))
+        return float(q.max(dim=1).values.mean().item())
 
     def save(self, path):
         torch.save(

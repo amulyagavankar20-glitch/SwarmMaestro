@@ -9,13 +9,13 @@
     the scenario and watch it, and so there is one checked-in description of
     the scenario.
 
-    Regenerate the demand files with:
-        python sumo/generate_demand.py --profile all
+    Regenerate the demand files with the "profile" flag of
+    sumo/generate_demand.py, e.g. passing "all".
 -->
 <configuration>
     <input>
         <net-file value="network.net.xml"/>
-        <route-file value="routes_light.rou.xml"/>
+        <route-files value="routes_light.rou.xml"/>
     </input>
 
     <time>

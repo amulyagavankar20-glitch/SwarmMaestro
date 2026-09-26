@@ -1,4 +1,4 @@
-agent:
+﻿agent:
   hidden_dims: [128, 128]
   alpha: 0.001
   gamma: 0.99
@@ -11,6 +11,6 @@ agent:
   target_sync_interval: 500
 
 training:
-  profile: "light"
+  profile: "train"
   episodes: 200
   seed: 0

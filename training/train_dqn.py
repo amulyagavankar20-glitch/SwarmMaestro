@@ -23,15 +23,14 @@ def train(episodes, seed_base, run_dir):
     agent = DQNAgent(dqn_cfg)
     env = TraciEnv(sumo_cfg, reward_cfg)
     writer = MetricsWriter(run_dir / "metrics.csv")
-    tb = (run_dir / "tensorboard").mkdir(parents=True, exist_ok=True) or None
     tb_writer = SummaryWriter(str(run_dir / "tensorboard")) if SummaryWriter is not None else None
     for episode in range(episodes):
         seed = seed_base * 1000 + episode
         state = env.reset(seed=seed, demand_profile=profile)
-        prior = None
         done = False
         total_reward = 0.0
         loss_sum = 0.0
+        loss_count = 0
         while not done:
             action = agent.select_action(state)
             next_state, reward, done, info = env.step(action)
@@ -49,14 +48,25 @@ def train(episodes, seed_base, run_dir):
                     "agent_type": "dqn",
                 }
             )
-            agent.update(transition, done)
+            loss = agent.update(transition, done)
+            if loss is not None:
+                loss_sum += loss
+                loss_count += 1
             state = next_state
         env.close()
+        mean_loss = loss_sum / loss_count if loss_count else 0.0
         if tb_writer is not None:
+            # architecture.md section 7 names loss, Q-values and epsilon as the
+            # three signals to track during DQN training.
             tb_writer.add_scalar("episode/return", total_reward, episode)
             tb_writer.add_scalar("agent/epsilon", agent.epsilon, episode)
             tb_writer.add_scalar("agent/gradient_steps", agent._gradient_steps, episode)
-        print(f"episode {episode}: return={total_reward:.2f} eps={agent.epsilon:.3f} buffer={len(agent.replay_buffer)}")
+            tb_writer.add_scalar("agent/loss", mean_loss, episode)
+            tb_writer.add_scalar("agent/mean_q", agent.mean_q_value(), episode)
+        print(
+            f"episode {episode}: return={total_reward:.2f} eps={agent.epsilon:.3f} "
+            f"loss={mean_loss:.4f} buffer={len(agent.replay_buffer)}"
+        )
     writer.close()
     if tb_writer is not None:
         tb_writer.close()

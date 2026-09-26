@@ -82,14 +82,22 @@ class Profile:
 # Capacities were measured empirically against the static 60s/50-50 program:
 # roughly 2500-3000 veh/h total before the intersection saturates.
 PROFILES = {
+    # TRAINING demand. architecture.md section 6 requires that the evaluation
+    # profiles were "none seen during training", so training needs its own
+    # profile that is deliberately disjoint from light/heavy/surge. Its
+    # intensity sits between light and heavy and it shares the axis imbalance
+    # that makes adaptive control worthwhile, so the agent learns a policy
+    # that transfers rather than one tuned to a single evaluation file.
+    "train": Profile("train", trips=1500, begin=0.0, end=1800.0, ns_share=0.70, seed=7),
     # Steady, under saturation. Enough queueing to be informative, but not so
-    # much that it oversaturates. This is the training profile.
+    # much that it oversaturates. Held out for evaluation.
     "light": Profile("light", trips=1200, begin=0.0, end=1800.0, ns_share=0.65, seed=1),
     # Sustained overload of the dominant axis. Under a fixed 50/50 split the
     # north-south queue never clears, which is exactly the headroom an
-    # adaptive agent can exploit.
+    # adaptive agent can exploit. Held out for evaluation.
     "heavy": Profile("heavy", trips=1800, begin=0.0, end=1800.0, ns_share=0.78, seed=2),
     # A burst: nothing much before 600s, then a dense wave, then it clears.
+    # Held out for evaluation.
     "surge": Profile("surge", trips=1500, begin=600.0, end=1500.0, ns_share=0.78, seed=3),
 }
 

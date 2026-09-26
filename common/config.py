@@ -33,8 +33,23 @@ def load_cfg(name_or_path) -> Cfg:
         return Cfg(yaml.safe_load(fh))
 
 
+def _plain(obj):
+    """Recursively convert mappings/lists to plain builtins.
+
+    Cfg is a dict subclass, and PyYAML's SafeRepresenter dispatches on the
+    exact type, so a Cfg nested inside another container raises
+    RepresenterError. Converting depth-first means callers can hand over a
+    whole config tree without thinking about which levels are Cfg.
+    """
+    if isinstance(obj, dict):
+        return {k: _plain(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_plain(v) for v in obj]
+    return obj
+
+
 def dump_yaml(data, path):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w", encoding="utf-8") as fh:
-        yaml.safe_dump(dict(data), fh, sort_keys=False)
+        yaml.safe_dump(_plain(data), fh, sort_keys=False)

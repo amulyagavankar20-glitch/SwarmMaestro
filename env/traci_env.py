@@ -35,7 +35,9 @@ class TraciEnv:
 
     def _start_sumo(self, seed, profile, tripinfo_path):
         t = self._t()
-        sumo_exe = os.path.join(str(self.scfg.paths.sumo_bin), "sumo")
+        sumo_exe = os.path.join(
+            str(self.scfg.paths.sumo_bin), "sumo.exe" if os.name == "nt" else "sumo"
+        )
         args = [
             sumo_exe,
             "-n",
@@ -46,6 +48,12 @@ class TraciEnv:
             "--quit-on-end",
             "--seed",
             str(seed),
+            # Keep SUMO's horizon identical to the agent's episode length.
+            # Without this SUMO runs until the network drains, while the
+            # episode terminates at sim.duration_seconds, so the two clocks
+            # disagree about when the run ended.
+            "-e",
+            str(self.scfg.sim.duration_seconds),
             "--no-step-log",
             "--ignore-route-errors",
         ]
@@ -78,6 +86,7 @@ class TraciEnv:
         if not self._passive:
             self._set_light(self.green_states[0])
         self.rf.reset()
+        self.sb.reset()
         self._elapsed_phase = 0.0
         self._snap = self.sb.snapshot(self.logical_phase, self._elapsed_phase)
         return self.sb.build_state(self._snap)

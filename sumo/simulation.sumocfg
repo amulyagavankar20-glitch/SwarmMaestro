@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Configuration for opening the scenario directly in SUMO-GUI
+    (architecture.md section 3.7, "SUMO-GUI live view").
+
+    The Python training and evaluation code does NOT use this file. It builds
+    its own sumo command line from configs/sumo.yaml so that the demand
+    profile and seed can vary per run. This file exists so a human can open
+    the scenario and watch it, and so there is one checked-in description of
+    the scenario.
+
+    Regenerate the demand files with:
+        python sumo/generate_demand.py --profile all
+-->
+<configuration>
+    <input>
+        <net-file value="network.net.xml"/>
+        <route-file value="routes_light.rou.xml"/>
+    </input>
+
+    <time>
+        <begin value="0"/>
+        <end value="1800"/>
+        <step-length value="1.0"/>
+    </time>
+
+    <processing>
+        <lateral-resolution value="0.8"/>
+        <!-- Ignore the known "missing yellow phase" warning for tl 'center'.
+             The fixed-time program in tls.logic.xml intentionally models no
+             yellow phase, because architecture.md section 5.2 freezes the
+             action space to {keep, switch} so the learned agents cannot
+             produce one either. Baseline and agents stay comparable. -->
+        <ignore-route-errors value="true"/>
+        <time-to-teleport value="-1"/>
+    </processing>
+
+    <report>
+        <no-step-log value="true"/>
+        <tripinfo-output value="tripinfo.xml"/>
+    </report>
+</configuration>

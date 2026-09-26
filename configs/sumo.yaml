@@ -11,9 +11,14 @@ sim:
 
 traffic_light:
   tls_id: "center"
+  # 16 signal positions, not 8: netconvert emits one position per
+  # (approach lane x turn movement), so 4 edges x 2 lanes yields 16.
+  # Grouped by edge as netconvert assigns them:
+  #   0-3 = N_in, 4-7 = E_in, 8-11 = S_in, 12-15 = W_in
+  # So index 0 is N/S green (north-south axis) and index 1 is E/W green.
   green_phase_states:
-    - "ggggrrrr"
-    - "rrrrgggg"
+    - "ggggrrrrggggrrrr"
+    - "rrrrggggrrrrgggg"
 
 state:
   approach_edges:

@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Static fixed-time program for the "center" junction.
+
+    This is the comparison baseline mandated by architecture.md section 3.6:
+    a 60-second cycle with a 50/50 phase split (30s / 30s) and no adaptive
+    logic. It is baked into network.net.xml so that the passive baseline run
+    (training/baseline_run.py, passive=True) is governed by an explicitly
+    defined program rather than an implicit netconvert default.
+
+    Signal string layout: 16 positions, not 8.
+
+    netconvert emits one signal position per (approach lane x turn movement),
+    so the 4 approach edges with numLanes=2 yield 16 positions rather than 8.
+    Positions are grouped by approach edge, in the order netconvert assigns
+    them:
+
+        positions  0-3  -> N_in   (north arm)
+        positions  4-7  -> E_in   (east arm)
+        positions  8-11 -> S_in   (south arm)
+        positions 12-15 -> W_in   (west arm)
+
+    Therefore the north-south green is "ggggrrrrggggrrrr" and the east-west
+    green is "rrrrggggrrrrgggg". The original 8-character strings in
+    configs/sumo.yaml were an unvalidated guess (the code had never been run
+    against a real network) and have been corrected to match.
+
+    tests/test_network.py asserts this link grouping against the live
+    network, so a netconvert upgrade that reorders links fails loudly rather
+    than silently driving the wrong lanes.
+
+    Simplification: no yellow phase is modelled, so the light changes
+    instantly at 30s. This is deliberate. architecture.md section 5.2 freezes
+    the action space to {keep, switch} with no yellow action, so the learned
+    agents cannot produce a yellow either. The baseline and both learned
+    agents therefore face identical signal semantics, which is what keeps the
+    three-way comparison in section 6 fair.
+-->
+<tlLogic id="center" type="static" programID="static60" offset="0">
+    <phase duration="30" state="ggggrrrrggggrrrr"/>
+    <phase duration="30" state="rrrrggggrrrrgggg"/>
+</tlLogic>

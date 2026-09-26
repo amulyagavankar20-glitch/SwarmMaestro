@@ -29,6 +29,13 @@ class StateBuilder:
         self.queue_norm = float(sumo_cfg.state.queue_normalization)
         self.elapsed_norm = float(sumo_cfg.state.elapsed_normalization)
         self._traci = None
+        self._edge_prev = {e: 0.0 for e in self.approach_edges}
+        self._cum_wait = 0.0
+
+    def reset(self):
+        """Zero the waiting-time accumulator at the start of an episode."""
+        self._edge_prev = {e: 0.0 for e in self.approach_edges}
+        self._cum_wait = 0.0
 
     def _t(self):
         if self._traci is None:
@@ -38,18 +45,38 @@ class StateBuilder:
     def snapshot(self, phase_idx, elapsed_phase) -> StateSnapshot:
         t = self._t()
         queues = []
-        cwt = 0.0
         total_stopped = 0
+        per_edge_wait = []
         for edge_id in self.approach_edges:
             halted = float(t.edge.getLastStepHaltingNumber(edge_id))
             queues.append(halted)
             total_stopped += int(halted)
-            cwt += float(t.edge.getWaitingTime(edge_id))
+            per_edge_wait.append(float(t.edge.getWaitingTime(edge_id)))
+
+        # edge.getWaitingTime() is NOT cumulative: it is the waiting time
+        # summed over the vehicles currently on that edge, so it DROPS
+        # whenever a queue discharges. Differencing it directly (the previous
+        # implementation) handed the agent large spurious positive rewards for
+        # vehicles leaving the network, which is not a function of the signal
+        # decision and invites a pathological oscillating policy.
+        #
+        # Accumulating only positive per-edge increases is exact: waiting
+        # accrued while vehicles sit on an edge is added incrementally, and by
+        # the time they leave, that waiting has already been counted, so the
+        # drop must not be subtracted. The result is monotonically
+        # non-decreasing, which is what "cumulative waiting time" in
+        # architecture.md section 5.4 requires.
+        for edge_id, current in zip(self.approach_edges, per_edge_wait):
+            previous = self._edge_prev[edge_id]
+            if current > previous:
+                self._cum_wait += current - previous
+            self._edge_prev[edge_id] = current
+
         return StateSnapshot(
             queues=queues,
             phase_idx=phase_idx,
             elapsed_phase=elapsed_phase,
-            cumulative_waiting_time=cwt,
+            cumulative_waiting_time=self._cum_wait,
             total_stopped=total_stopped,
         )
 

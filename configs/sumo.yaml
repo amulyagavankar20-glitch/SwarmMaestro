@@ -19,6 +19,22 @@ traffic_light:
   green_phase_states:
     - "ggggrrrrggggrrrr"
     - "rrrrggggrrrrgggg"
+  # A signal may not be cut short before this much green has elapsed.
+  #
+  # This is a physical safety constraint that real signals are subject to, not
+  # a change to the action space: section 5.2 still freezes the action set to
+  # {keep, switch}. Without it the environment has a degenerate optimum, which
+  # the first full evaluation demonstrated. The DQN learned to switch on 359 of
+  # 360 decisions, alternating 1010..., because mean delay is dominated by
+  # red-wait time (about cycle/2). A hand-written fixed 5s/5s program scored
+  # 1.72s mean wait on heavy against the DQN's 1.77s, so the benchmark could
+  # not tell reinforcement learning from a hardcoded constant.
+  #
+  # At 10s the agent may still switch adaptively every two decisions, and the
+  # 7-D state already carries elapsed time in the current phase so it can learn
+  # to hold a green open. The baked 30s/30s static baseline already satisfies
+  # this, so the passive arm is unaffected.
+  min_green_seconds: 10.0
 
 state:
   approach_edges:

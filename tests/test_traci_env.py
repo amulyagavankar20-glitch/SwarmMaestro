@@ -41,9 +41,22 @@ def test_preset_light_set_on_reset():
 
 
 def test_switch_action_toggles_green_state():
+    """A switch toggles the light, once the minimum green has elapsed.
+
+    The first decision cannot switch: the phase has just started, so the
+    minimum-green interlock refuses it. See tests/test_min_green.py for the
+    interlock itself.
+    """
     env = make_env()
+    min_green = float(env.scfg.traffic_light.min_green_seconds)
+    interval = env.decision_interval * env.step_length
     env.reset(seed=2, demand_profile="light")
-    env.step(1)
+
+    for _ in range(int(min_green / interval) + 1):
+        _, _, _, info = env.step(1)
+        if not info["switch_blocked"]:
+            break
+
     assert env._traci.trafficlight.set_state[1] == env.green_states[1]
     assert env.logical_phase == 1
     env.close()

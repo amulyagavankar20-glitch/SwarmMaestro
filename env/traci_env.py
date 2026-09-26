@@ -19,6 +19,9 @@ class TraciEnv:
         self.sim_end = float(sumo_cfg.sim.duration_seconds)
         self.tls_id = sumo_cfg.traffic_light.tls_id
         self.green_states = list(sumo_cfg.traffic_light.green_phase_states)
+        self.min_green = float(
+            sumo_cfg.traffic_light.get("min_green_seconds", 0.0) or 0.0
+        )
         self._traci = None
         self._started = False
         self._passive = False
@@ -99,12 +102,29 @@ class TraciEnv:
         self._sim_time += interval_sec
         self._elapsed_phase += interval_sec
 
+    def _can_switch(self):
+        """Minimum-green interlock.
+
+        Real signals cannot be cut short, and neither can this one. The
+        architecture still offers only {keep, switch}; a switch requested
+        inside the interlock is simply refused, exactly as a real controller
+        would refuse it. Refusal is reported in info so callers and tests can
+        observe it.
+        """
+        if self._passive:
+            return False
+        return self._elapsed_phase >= self.min_green - 1e-9
+
     def step(self, action):
+        switch_blocked = False
         if not self._passive:
             if action == 1:
-                self.logical_phase = 1 - self.logical_phase
-                self._elapsed_phase = 0.0
-                self._set_light(self.green_states[self.logical_phase])
+                if self._can_switch():
+                    self.logical_phase = 1 - self.logical_phase
+                    self._elapsed_phase = 0.0
+                    self._set_light(self.green_states[self.logical_phase])
+                else:
+                    switch_blocked = True
         self._advance()
         self._episode_steps += 1
         snap = self.sb.snapshot(self.logical_phase, self._elapsed_phase)
@@ -117,6 +137,7 @@ class TraciEnv:
             "wait_time": snap.cumulative_waiting_time,
             "queue_length": float(sum(snap.queues)),
             "total_stopped": snap.total_stopped,
+            "switch_blocked": switch_blocked,
         }
         self._snap = snap
         return self.sb.build_state(snap), reward, done, info

@@ -91,9 +91,21 @@ pip install -r requirements.txt
 SUMO must be on `PATH` (`sumo` and `netconvert`), or set `SUMO_HOME`. On Windows the
 default install lives in `C:\Program Files (x86)\Eclipse\Sumo\`.
 
-> **Windows note:** Smart App Control must be **off** for SUMO to start. 49 of the
-> 62 installed SUMO binaries are unsigned (36 of them required DLLs) and fail Code
-> Integrity; `zstd.dll` is the usual first casualty. There is no per-app exclusion.
+> **Windows note:** Smart App Control is **not** a blocker at its default setting.
+> SAC is three-state, read from
+> `HKLM:\SYSTEM\CurrentControlSet\Control\CI\Policy\VerifiedAndReputablePolicyState`:
+>
+> | value | state | effect on SUMO |
+> |---|---|---|
+> | `0` | off | runs, no logging |
+> | `1` | **evaluation (default)** | **runs normally**, logs what it would block |
+> | `2` | enforcement | untested here; unsigned DLLs (`zstd.dll`, `jpeg.dll`, `libssl.dll`) are likely blocked |
+>
+> At `1` SAC logs 3077 events naming `sumo.exe` and those DLLs as failing signing
+> requirements, but nothing is enforced — a 600s run completed with 362 trips and
+> zero blocks. The log entries look alarming and are not failures. Only `2` is a
+> real risk, and it needs a reboot to enter or leave. There is no per-app exclusion
+> if you do enable it.
 
 ---
 

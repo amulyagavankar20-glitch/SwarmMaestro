@@ -24,3 +24,4 @@ sumo/tripinfo.xml
 .idea/
 .DS_Store
 Thumbs.db
+.kilo/

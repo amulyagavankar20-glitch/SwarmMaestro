@@ -1,0 +1,30 @@
+paths:
+  sumo_bin: "C:/Program Files (x86)/Eclipse/Sumo/bin"
+  sumo_tools: "C:/Program Files (x86)/Eclipse/Sumo/tools"
+  network_file: "sumo/network.net.xml"
+  route_template: "sumo/routes_{profile}.rou.xml"
+  tripinfo_template: "{run_dir}/tripinfo.xml"
+
+sim:
+  duration_seconds: 1800
+  step_length_seconds: 1.0
+
+traffic_light:
+  tls_id: "center"
+  green_phase_states:
+    - "ggggrrrr"
+    - "rrrrgggg"
+
+state:
+  approach_edges:
+    - "N_in"
+    - "S_in"
+    - "E_in"
+    - "W_in"
+  num_phases: 2
+  queue_normalization: 20.0
+  elapsed_normalization: 60.0
+  emergency_flag_on: false
+
+decision:
+  interval_steps: 5

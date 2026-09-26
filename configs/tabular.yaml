@@ -1,0 +1,15 @@
+agent:
+  alpha: 0.1
+  gamma: 0.99
+  epsilon_start: 1.0
+  epsilon_min: 0.05
+  epsilon_decay: 0.998
+
+state:
+  queue_buckets: [0.0, 0.25, 0.5, 0.75, 1.0]
+  elapsed_buckets: [0.0, 0.33, 0.66, 1.0]
+
+training:
+  profile: "light"
+  episodes: 200
+  seed: 0

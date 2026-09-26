@@ -1,0 +1,16 @@
+agent:
+  hidden_dims: [128, 128]
+  alpha: 0.001
+  gamma: 0.99
+  batch_size: 64
+  buffer_size: 50000
+  train_start_size: 1000
+  epsilon_start: 1.0
+  epsilon_min: 0.05
+  epsilon_decay_steps: 50000
+  target_sync_interval: 500
+
+training:
+  profile: "light"
+  episodes: 200
+  seed: 0

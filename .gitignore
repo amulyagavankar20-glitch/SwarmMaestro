@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Tests
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Run artifacts (per architecture.md section 8.4 - regenerated every run)
+runs/
+
+# Generated plots
+analysis/plots/
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

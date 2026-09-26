@@ -176,7 +176,12 @@ def main():
     parser = argparse.ArgumentParser(description="Agent evaluation per architecture section 6.")
     parser.add_argument("--dqn-dir", required=True, help="runs/dqn/<ts> dir holding the trained model")
     parser.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
-    parser.add_argument("--profiles", nargs="+", default=["light", "heavy", "surge"])
+    parser.add_argument(
+        "--profiles", nargs="+",
+        default=["light", "heavy", "surge", "reversed"],
+        help="reversed mirrors heavy with the axis imbalance flipped, so it "
+             "distinguishes adaptive control from a fixed axis preference",
+    )
     args = parser.parse_args()
 
     sumo_cfg = load_cfg("sumo.yaml")

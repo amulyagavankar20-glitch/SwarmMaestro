@@ -299,7 +299,12 @@ def main():
         help="phases as NS/EW seconds, e.g. 10/10 40/20",
     )
     parser.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
-    parser.add_argument("--profiles", nargs="+", default=["light", "heavy", "surge"])
+    parser.add_argument(
+        "--profiles", nargs="+",
+        default=["light", "heavy", "surge", "reversed"],
+        help="reversed mirrors heavy with the axis imbalance flipped, so the "
+             "control is measured where a fixed axis preference would collapse",
+    )
     args = parser.parse_args()
 
     sumo_cfg = load_cfg("sumo.yaml")

@@ -99,6 +99,22 @@ PROFILES = {
     # A burst: nothing much before 600s, then a dense wave, then it clears.
     # Held out for evaluation.
     "surge": Profile("surge", trips=1500, begin=600.0, end=1500.0, ns_share=0.78, seed=3),
+    # The mirror of `heavy`: identical volume, identical departure window and
+    # the SAME RNG SEED, with the axis imbalance flipped (0.78 north-south
+    # becomes 0.22, so east-west carries the load instead).
+    #
+    # This exists to settle whether the agent is genuinely adaptive. Every
+    # other profile is north-south heavy, so beating a fixed program on all of
+    # them is equally consistent with "learned to give north-south more green",
+    # which is a single constant and not adaptive control at all. A policy that
+    # has learned an actual response to queue pressure should do well here too,
+    # because the pressure has moved to the other axis. A policy that has
+    # learned a fixed preference should fall apart, since 40/20 north-south
+    # green is now badly wrong.
+    #
+    # Sharing heavy's seed keeps the random stream aligned, so this is a paired
+    # comparison and the axis is the only variable that changes.
+    "reversed": Profile("reversed", trips=1800, begin=0.0, end=1800.0, ns_share=0.22, seed=2),
 }
 
 

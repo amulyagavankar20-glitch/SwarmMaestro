@@ -178,7 +178,7 @@ Travel-time and emergency-response terms are **config-gated, default off** — a
 - Target network, synced every K decisions (config: `agent.target_sync_interval`)
 - Epsilon decay: start 1.0 → floor 0.05
 - **Raw MSE is not a progress signal on this reward and must not be read as one.** Per-step reward is ≈ −10 and `gamma` is 0.99, so the discounted horizon is 100 steps and the true Q is ≈ −1000. MSE on targets of that magnitude sits in the hundreds no matter how well the network fits. In a healthy run loss climbs 115 → 1256 while return improves 51% and mean Q falls monotonically to −613, tracking the analytic −968. Log `agent/relative_error` = `loss / mean(Q²)`, which stays flat at ≈ 2.9e-3 and is the signal that actually separates scaling from divergence. See §12.
-- Planned v1.1 ablations (not optional wishlist): **Double DQN, Dueling DQN, Prioritized Experience Replay (PER)** — each evaluated against the vanilla DQN baseline using the same protocol as §6. **Not yet implemented** as of the v1.0 as-built state.
+- **Implemented and unit-tested, not yet measured.** `agent/ablation_agent.py` provides Dueling, Double, Huber and PER as independently switchable flags; with no flags set it is bit-identical to `DQNAgent`, so the vanilla arm is a control rather than a separate code path that might have drifted. 18 tests cover the properties that make the comparison interpretable (capacity match, PER degenerating to uniform at alpha=0, priority/buffer alignment through eviction, the advantage-mean subtraction). **No ablation has been trained**, so this document makes no claim about whether any of them helps. Two reasons that is a defensible stopping point rather than a gap: with only two actions the advantage stream has little to separate, and on a near-tabular 7-D state vanilla DQN already captures most of the available signal. Measuring them would cost ~3h at 3 seeds x 200 episodes per arm, and per the variance work in §6 a smaller sweep would not produce rankable numbers. The code ships as *available, not measured*.
 
 ---
 
@@ -253,40 +253,61 @@ runs/<agent_type>/<timestamp>/
 
 ## 9. Repository Structure
 
+As built, not as originally sketched. The original listing was flat and omitted
+the `common/`, `analysis/` and per-profile route files that the code actually uses.
+
 ```
 swarmmaestro/
 ├── sumo/
-│   ├── network.net.xml
-│   ├── routes.rou.xml
-│   └── simulation.sumocfg
+│   ├── network.net.xml          # baked 4-way intersection, 1 tlLogic "center"
+│   ├── tls.logic.xml            # 30s/30s program the static arm runs
+│   ├── routes_<profile>.rou.xml # generated per profile: train/light/heavy/surge/reversed
+│   ├── generate_demand.py       # profile definitions
+│   └── simulation.sumocfg       # standalone config, for sumo-gui
 ├── configs/
-│   ├── tabular.yaml
-│   ├── dqn.yaml
-│   └── reward.yaml
+│   ├── sumo.yaml                # TLS, min green 10s, 5s decision, 7-D state
+│   ├── dqn.yaml                 # network, optimizer, epsilon, training profile
+│   ├── reward.yaml
+│   └── tabular.yaml
 ├── env/
-│   └── traci_env.py
-├── agent/
-│   ├── tabular_agent.py
-│   ├── dqn_agent.py
-│   └── replay_buffer.py
+│   └── traci_env.py             # SUMO subprocess + min-green interlock
 ├── digital_twin/
-│   └── state_builder.py
+│   └── state_builder.py         # 4 halting counts -> 7-D state
 ├── reward/
 │   └── reward_fn.py
+├── agent/
+│   ├── agent_abc.py
+│   ├── dqn_agent.py             # baseline DQN
+│   ├── ablation_agent.py        # v1.1 Dueling / Double / Huber / PER
+│   ├── tabular_agent.py         # dropped from evaluation, see section 10
+│   └── replay_buffer.py
 ├── training/
+│   ├── train_dqn.py             # --variant, --seed
 │   ├── train_tabular.py
-│   ├── train_dqn.py
 │   └── baseline_run.py
 ├── evaluation/
-│   └── evaluate.py          # enforces §6 protocol
-├── tests/
-│   └── (pytest suite)
+│   ├── evaluate.py              # enforces section 6; rebuilds agent class per checkpoint
+│   └── fixed_time_control.py    # the actual bar, see section 3.6
+├── analysis/
+│   ├── aggregate_seeds.py       # pools several training runs
+│   ├── plot_results.py
+│   └── make_demo.py             # headless GIF renderer
+├── common/
+│   ├── config.py, run.py, traci_access.py, tripinfo.py
+├── tests/                       # 51 tests
+├── architecture.md
+└── README.md
+```
+
+Run artifacts land in `runs/` and plots in `analysis/plots/`; both are
+regenerated every run and are gitignored.
 ├── runs/
 │   └── (per §8.4 layout)
 ├── analysis/
-│   └── plot_results.py
-└── docs/
-    └── architecture.md
+│   ├── aggregate_seeds.py
+│   ├── plot_results.py
+│   └── make_demo.py
+└── architecture.md
 ```
 
 ---
@@ -306,8 +327,8 @@ swarmmaestro/
 
 **Dropped from v1.0 after measurement:** the tabular Q-learning agent. It was built, trained and evaluated, and it did clear the original §11 gate (it beat the 30/30 static baseline, e.g. 13.60s vs 43.37s on surge). It then failed against the *fixed-time control* bar that §3.6 now requires: it won on heavy (3.14s vs 6.80s) but lost on light (3.05s vs 2.37s) and lost badly on surge (13.60s vs 7.82s). The cause is its coarse state discretisation — `elapsed_buckets` of [0, 0.33, 0.66, 1.0] over a 60s normalisation cannot represent "hold this green open through a surge", which is precisely what the surge profile demands. Training code remains in `training/train_tabular.py` and `agent/tabular_agent.py`; only the evaluation arm was removed. If reinstated, it needs finer elapsed/queue buckets before it is worth reporting.
 
-**Planned v1.1 (not optional wishlist — the main event of the "go deep on RL" direction):**
-- Double DQN, Dueling DQN, PER — each ablated against vanilla DQN. **Not yet started.**
+**v1.1, the "go deep on RL" direction** — implemented and tested, **not measured** (see §5.5):
+- Double DQN, Dueling DQN, PER. Each ablatable against vanilla DQN via `train_dqn.py --variant`; `evaluate.py` rebuilds the matching agent class from the checkpoint, so an ablation is never scored under the baseline's name. **This document claims nothing about whether they help** — see §5.5 for why leaving them unmeasured is a defensible stopping point.
 
 **Optional / later iterations:**
 - Emergency vehicle priority (state dim 6 activation)
@@ -329,9 +350,9 @@ Explicitly out of scope: multi-agent RL with inter-agent communication.
 5. **Tabular agent trained on the 1 intersection — must beat static before DQN work begins** — *done; the arm was later dropped from evaluation, see §10*
 6. DQN agent implemented and trained on the same intersection — *done*
 7. Full evaluation protocol (§6) run — *done, as a two-way comparison plus the §3.6 fixed-time control*
-8. v1.1: Double DQN / Dueling DQN / PER ablations — **not started**
+8. v1.1: Double DQN / Dueling DQN / PER ablations — *code and tests done; not trained, see §5.5*
 9. (Optional) Emergency vehicle scenario, multi-intersection scaling
-10. Final plots, README, demo capture — *plots done; README and demo capture outstanding*
+10. Final plots, README, demo capture — *all three done*
 
 **Added during the build, not in the original sequence:** the minimum-green interlock (§5.2), the fixed-time control sweep (§3.6), the `reversed` demand profile (§6), and the scale-free loss metric (§5.5). Each exists because a first implementation produced a result that looked strong and was not real.
 

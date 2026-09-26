@@ -41,6 +41,7 @@ def train(episodes, seed_base, run_dir, variant="vanilla"):
     # have drifted.
     agent = AblatedAgent(dqn_cfg, **VARIANTS[variant])
     env = TraciEnv(sumo_cfg, reward_cfg)
+    run_dir.mkdir(parents=True, exist_ok=True)
     writer = MetricsWriter(run_dir / "metrics.csv")
     tb_writer = SummaryWriter(str(run_dir / "tensorboard")) if SummaryWriter is not None else None
     for episode in range(episodes):
@@ -103,10 +104,10 @@ def train(episodes, seed_base, run_dir, variant="vanilla"):
     if tb_writer is not None:
         tb_writer.close()
     agent.save(run_dir / "model" / "agent.pt")
+    # The variant is recorded next to the checkpoint so evaluation can rebuild
+    # the same network/buffer class without relying on the directory name.
+    (run_dir / "model" / "agent.variant").write_text(variant + "\n", encoding="utf-8")
     dump_yaml(dict(dqn_cfg), run_dir / "cfg_snapshot.yaml")
-    # The variant is recorded in the run dir so a later evaluation can tell
-    # which arm a model came from without relying on the directory name.
-    (run_dir / "variant.txt").write_text(variant + "\n", encoding="utf-8")
 
 
 def main():

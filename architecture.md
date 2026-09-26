@@ -101,6 +101,10 @@ Gymnasium-style (`reset()`/`step()`) around TraCI — shared by both agent tiers
 ### 3.6 Baseline Controller
 Fixed-timing program, concretely defined: **60-second cycle, 50/50 phase split** (30s/30s), no adaptive logic. Evaluated on the **same seeds and demand profiles** as both learned agents — a baseline that isn't tested under identical conditions isn't a fair comparison.
 
+**The 30s/30s program is not a sufficient comparator, and beating it proves nothing on its own.** It is defined here as a fixed reference point, not as the bar. Under this project's demand profiles a hand-tuned fixed program is several times better on every profile (heavy: 6.80s at 40/20 vs 29.58s at 30/30). A learned agent is only meaningful if it beats **the best fixed program whose phases respect the minimum green** (§5.2).
+
+That control is produced by `evaluation/fixed_time_control.py`, which regenerates the network per split and sweeps 10/10, 20/20, 30/30, 40/20 and 50/10, rejecting any split with a phase shorter than the minimum green. Current bars: light 2.37s (10/10), heavy 6.80s (40/20), surge 7.82s (10/10), reversed 6.82s (10/10).
+
 ### 3.7 Logging & Output
 Per-run metrics parsed from **SUMO's `tripinfo.xml`** output (not training logs — see §5 evaluation protocol), written to CSV, plotted via `matplotlib`. TensorBoard tracks training-time signals (loss, Q-values, epsilon) live during DQN training. SUMO-GUI provides visual playback.
 
@@ -108,7 +112,7 @@ Per-run metrics parsed from **SUMO's `tripinfo.xml`** output (not training logs 
 
 ## 4. End-to-End Sequence (One Decision Step)
 
-Cadence: 1 TraCI step = 1 simulated second; **5 TraCI steps = 1 agent decision** (5-second decision interval, also enforces minimum green time — see §5.2).
+Cadence: 1 TraCI step = 1 simulated second; **5 TraCI steps = 1 agent decision** (5-second decision interval). Note that the decision interval does *not* enforce minimum green — that is a separate interlock, see §5.2.
 
 ```mermaid
 sequenceDiagram
@@ -146,7 +150,18 @@ sequenceDiagram
 State dimensionality is a frozen interface: changing it invalidates saved models (same reason the action space is locked in §5.2). The emergency flag is reserved but inactive until v1.3, so enabling it later is additive, not a retrain-from-scratch break.
 
 ### 5.2 Action Space (frozen interface)
-`{0: keep current phase, 1: switch to next phase}` — two actions only. "Extend" was removed: with a fixed 5-second decision interval, extend and keep are identical, just differently labeled. Minimum green time is enforced implicitly by the decision interval, not by a separate action.
+`{0: keep current phase, 1: switch to next phase}` — two actions only. "Extend" was removed: with a fixed 5-second decision interval, extend and keep are identical, just differently labeled.
+
+**Minimum green is an interlock, not a consequence of the decision interval.** An earlier revision of this document claimed the 5s decision interval enforced minimum green. That is false, and the claim was disproved experimentally: the first trained DQN switched on 359 of 360 decisions, alternating `101010…`, because a switch was legal on every single decision. Mean delay at a fixed-time signal is dominated by red-wait time (≈ cycle/2), so the fastest legal policy simply minimised the cycle. A hand-written fixed 5s/5s program then *beat* the trained agent (1.72s vs 1.77s on heavy), meaning the benchmark could not distinguish reinforcement learning from a hardcoded constant.
+
+The fix keeps the action space frozen and constrains the action instead:
+
+- `traffic_light.min_green_seconds` (default **10s**) in `configs/sumo.yaml`.
+- A switch requested before the current phase has served that long is **refused**, exactly as a real controller refuses it. Reported as `info["switch_blocked"]`.
+- Every phase must therefore last ≥ 10s. The agent may still switch adaptively every 2 decisions, and the 7-D state already carries elapsed time in the current phase (§5.1 index 5) so it can learn to hold a green open.
+- The baked 30s/30s static baseline already satisfies it, so the passive arm is unaffected.
+
+Pinned by `tests/test_min_green.py`, including the always-switch policy that reproduces the original flicker.
 
 ### 5.3 Network Architecture
 `Dense(128, ReLU) → Dense(128, ReLU) → Dense(num_actions, linear)`. Final choice recorded once here; do not re-litigate width/depth per experiment — tune via `configs/dqn.yaml` if revisited.
@@ -162,7 +177,8 @@ Travel-time and emergency-response terms are **config-gated, default off** — a
 - Experience replay (breaks temporal correlation)
 - Target network, synced every K decisions (config: `agent.target_sync_interval`)
 - Epsilon decay: start 1.0 → floor 0.05
-- Planned v1.1 ablations (not optional wishlist): **Double DQN, Dueling DQN, Prioritized Experience Replay (PER)** — each evaluated against the vanilla DQN baseline using the same protocol as §6.
+- **Raw MSE is not a progress signal on this reward and must not be read as one.** Per-step reward is ≈ −10 and `gamma` is 0.99, so the discounted horizon is 100 steps and the true Q is ≈ −1000. MSE on targets of that magnitude sits in the hundreds no matter how well the network fits. In a healthy run loss climbs 115 → 1256 while return improves 51% and mean Q falls monotonically to −613, tracking the analytic −968. Log `agent/relative_error` = `loss / mean(Q²)`, which stays flat at ≈ 2.9e-3 and is the signal that actually separates scaling from divergence. See §12.
+- Planned v1.1 ablations (not optional wishlist): **Double DQN, Dueling DQN, Prioritized Experience Replay (PER)** — each evaluated against the vanilla DQN baseline using the same protocol as §6. **Not yet implemented** as of the v1.0 as-built state.
 
 ---
 
@@ -171,12 +187,15 @@ Travel-time and emergency-response terms are **config-gated, default off** — a
 Evaluation is **separate from training** and must satisfy all of the following, or a result is not reportable:
 
 - **Greedy policy only**: ε = 0 at evaluation time — training-time exploration reward is never cited as a result.
-- **Held-out demand profiles**: light / heavy / surge traffic patterns, none seen during training.
+- **Held-out demand profiles**: light / heavy / surge / reversed, none seen during training. Training uses a separate disjoint `train` profile.
+- **`reversed` is mandatory**: it mirrors `heavy` exactly (same trips, window and RNG seed) with the axis imbalance flipped, so east-west carries 78% of the load. Every other profile is north-south heavy, so passing all of them is equally consistent with a fixed "give north-south more green" constant, which is not adaptive control. On `reversed` the north-south-tuned programs collapse (40/20 → 85.89s), so an axis bias is exposed immediately.
 - **≥ 3 random seeds per condition**, reporting **mean ± std**, not a single run.
+- **≥ 3 independent training runs.** Evaluation-seed variance is *not* training-run variance, and the latter is far larger: on heavy it reaches 1.06s against an evaluation spread of 0.16s. A result quoted from one training run is optimistic, and one run in three fails the control bar on both `light` and `reversed`.
 - **Metrics sourced only from parsed `tripinfo.xml`** post-run — never from training-loop logs.
-- **Three-way comparison**: static baseline vs. tabular agent vs. DQN agent, all run on the identical seed/profile matrix.
+- **Compared against the fixed-time control**, not merely the static baseline (§3.6).
+- **Two-way comparison** in v1.0 as built: static baseline vs. DQN. The tabular agent was dropped after measurement; see §10.
 
-This protects against the most common failure mode in this kind of project: a policy that looks good only because it overfit the exact training traffic pattern.
+This protects against the most common failure mode in this kind of project: a policy that looks good only because it overfit the exact training traffic pattern. It also protects against a subtler one, which this project hit twice — a benchmark that cannot tell reinforcement learning from a hardcoded constant (§5.2), and a metric that cannot tell healthy value scaling from divergence (§5.5).
 
 ---
 
@@ -277,14 +296,18 @@ swarmmaestro/
 **Mandatory (v1.0):**
 - SUMO network, 1 controlled intersection
 - 1,000+ background vehicles
-- Static baseline (60s cycle, 50/50 split)
-- Tabular Q-learning agent — must beat static before DQN work begins
+- Static baseline (60s cycle, 50/50 split) — defined as a fixed reference point, **not** as the bar; see §3.6
+- Fixed-time control sweep (best legal split per profile) — **added during build**, see §3.6
+- Minimum-green interlock — **added during build**, see §5.2
+- `reversed` demand profile — **added during build**, see §6
 - DQN agent (policy net, target net, replay buffer)
 - Reward function per §5.4 (wait time + queue length only)
-- Evaluation protocol per §6, three-way comparison
+- Evaluation protocol per §6
+
+**Dropped from v1.0 after measurement:** the tabular Q-learning agent. It was built, trained and evaluated, and it did clear the original §11 gate (it beat the 30/30 static baseline, e.g. 13.60s vs 43.37s on surge). It then failed against the *fixed-time control* bar that §3.6 now requires: it won on heavy (3.14s vs 6.80s) but lost on light (3.05s vs 2.37s) and lost badly on surge (13.60s vs 7.82s). The cause is its coarse state discretisation — `elapsed_buckets` of [0, 0.33, 0.66, 1.0] over a 60s normalisation cannot represent "hold this green open through a surge", which is precisely what the surge profile demands. Training code remains in `training/train_tabular.py` and `agent/tabular_agent.py`; only the evaluation arm was removed. If reinstated, it needs finer elapsed/queue buckets before it is worth reporting.
 
 **Planned v1.1 (not optional wishlist — the main event of the "go deep on RL" direction):**
-- Double DQN, Dueling DQN, PER — each ablated against vanilla DQN
+- Double DQN, Dueling DQN, PER — each ablated against vanilla DQN. **Not yet started.**
 
 **Optional / later iterations:**
 - Emergency vehicle priority (state dim 6 activation)
@@ -303,12 +326,14 @@ Explicitly out of scope: multi-agent RL with inter-agent communication.
 2. TraCI connection + digital twin snapshot (read-only)
 3. Static baseline captured — locked comparison point (60s/50-50, all seeds/profiles)
 4. Gymnasium-style environment wrapper around TraCI
-5. **Tabular agent trained on the 1 intersection — must beat static before DQN work begins**
-6. DQN agent implemented and trained on the same intersection
-7. Full evaluation protocol (§6) run across static / tabular / DQN
-8. v1.1: Double DQN / Dueling DQN / PER ablations
+5. **Tabular agent trained on the 1 intersection — must beat static before DQN work begins** — *done; the arm was later dropped from evaluation, see §10*
+6. DQN agent implemented and trained on the same intersection — *done*
+7. Full evaluation protocol (§6) run — *done, as a two-way comparison plus the §3.6 fixed-time control*
+8. v1.1: Double DQN / Dueling DQN / PER ablations — **not started**
 9. (Optional) Emergency vehicle scenario, multi-intersection scaling
-10. Final plots, README, demo capture
+10. Final plots, README, demo capture — *plots done; README and demo capture outstanding*
+
+**Added during the build, not in the original sequence:** the minimum-green interlock (§5.2), the fixed-time control sweep (§3.6), the `reversed` demand profile (§6), and the scale-free loss metric (§5.5). Each exists because a first implementation produced a result that looked strong and was not real.
 
 ---
 
@@ -316,7 +341,8 @@ Explicitly out of scope: multi-agent RL with inter-agent communication.
 
 | Risk | Mitigation |
 |---|---|
-| Q-value divergence during DQN training | Lower learning rate; check target-sync cadence isn't too infrequent |
-| Phase flickering (agent switches every decision) | Enforced by the 5s decision interval acting as min-green; verify it isn't bypassed |
+| Q-value divergence during DQN training | Lower learning rate; check target-sync cadence isn't too infrequent. **Do not diagnose from raw loss** — on this reward MSE rises in healthy runs purely because Q values scale up. Use `agent/relative_error` = `loss / mean(Q²)`, which is flat at ≈ 2.9e-3 when healthy and rises when genuinely diverging (§5.5). |
+| Phase flickering (agent switches every decision) | **Not** mitigated by the 5s decision interval, as an earlier revision of this document claimed — that belief is what produced a degenerate `101010…` policy that a hardcoded 5s/5s program beat. Mitigated by the explicit `min_green_seconds` interlock (§5.2), pinned by `tests/test_min_green.py`. |
 | Flat/no learning curve | Print raw state snapshots to check the state is actually informative before assuming the agent is broken |
-| Baseline looks artificially weak or strong | Confirm baseline runs on identical seeds/profiles as learned agents (§3.6, §6) |
+| Baseline looks artificially weak or strong | Confirm baseline runs on identical seeds/profiles as learned agents (§3.6, §6). The mandated 30/30 program *is* weak; compare against the fixed-time control (§3.6), not just the static baseline. |
+| An agent that only learned one axis's preference | Every demand profile being axis-imbalanced the same way hides this. `reversed` exists to expose it (§6). |

@@ -1,0 +1,172 @@
+# SwarmMaestro
+
+Adaptive traffic-signal control at a single intersection, learned with DQN against
+the [SUMO](https://eclipse.dev/sumo/) traffic simulator.
+
+A DQN agent observes queue lengths and phase state every 5 simulated seconds and
+decides whether to **keep** the current phase or **switch**. It is trained only on a
+disjoint `train` demand profile and evaluated on four held-out traffic patterns it
+has never seen.
+
+---
+
+## Results
+
+Mean waiting time per vehicle, in seconds — **lower is better**.
+
+DQN figures pool **3 independent training runs x 3 evaluation seeds (n=9)**. Each
+training run is a separate 200-episode run from a different seed; the spread shown
+includes training-run variance, which is the dominant source of uncertainty here.
+
+| Profile | Static 30/30 | DQN (3 runs) | Best legal fixed program | DQN vs static | DQN vs best fixed |
+|---|---|---|---|---|---|
+| light   |  8.42 | **2.29 ± 0.12** | 2.37 (10/10) | −73% | **−3%** |
+| heavy   | 29.58 | **3.82 ± 0.96** | 6.80 (40/20) | −87% | **−44%** |
+| surge   | 43.37 | **5.69 ± 0.66** | 7.82 (10/10) | −87% | **−27%** |
+| reversed| 28.37 | **6.48 ± 0.45** | 6.82 (10/10) | −77% | **−5%** |
+
+### How to read this table
+
+The honest headline is **not** "RL crushes the baseline". It's the last column.
+
+- The **static 30/30** program in the original spec is trivially beatable and proves
+  very little. A hand-tuned fixed program is several times better on every profile.
+  Beating 30/30 is table stakes, not evidence.
+- Against the **best fixed program that respects minimum green**, the DQN wins on
+  average on all four profiles, but the margin is only substantial on `heavy` (−44%)
+  and `surge` (−27%).
+- On `light` and `reversed` the margin (−3%, −5%) is **inside training-run noise**.
+  One of the three training runs fails the control bar on each of those two
+  profiles (2.41 vs 2.37 on light; 6.90 vs 6.82 on reversed).
+- `reversed` is the profile that matters most for credibility: it mirrors `heavy`
+  exactly, same trips, window and RNG seed, with the axis imbalance flipped so
+  east-west carries 78% of the load. Every other profile is north-south heavy, so
+  passing all of them is equally consistent with a hardcoded "give north-south more
+  green" constant — which is not adaptive control. Programs tuned to the
+  north-south bias collapse on it (40/20 → 85.89s). The DQN degrades gracefully
+  instead, which is the behaviour you want from an adaptive controller.
+
+Full per-run data: [`analysis/multi_seed_summary.csv`](analysis/multi_seed_summary.csv).
+Plots: `analysis/plots/`.
+
+---
+
+## Setup
+
+Requires **SUMO 1.27+** and **Python 3.10+**.
+
+```bash
+pip install -r requirements.txt
+```
+
+SUMO must be on `PATH` (`sumo` and `netconvert`), or set `SUMO_HOME`. On Windows the
+default install lives in `C:\Program Files (x86)\Eclipse\Sumo\`.
+
+> **Windows note:** Smart App Control must be **off** for SUMO to start. 49 of the
+> 62 installed SUMO binaries are unsigned (36 of them required DLLs) and fail Code
+> Integrity; `zstd.dll` is the usual first casualty. There is no per-app exclusion.
+
+---
+
+## Usage
+
+```bash
+# Train the DQN agent (200 episodes, ~10 min)
+python training/train_dqn.py --episodes 200
+
+# Train a second/third run for variance --seed is the base seed;
+# each episode derives its own demand seed as seed*1000 + episode
+python training/train_dqn.py --episodes 200 --seed 1
+python training/train_dqn.py --episodes 200 --seed 2
+
+# Evaluate: static vs DQN on light/heavy/surge/reversed, 3 seeds
+python evaluation/evaluate.py --dqn-dir runs/dqn/<run-id> --seeds 0 1 2
+
+# The bar to beat: sweep fixed-time splits, keep the best legal one per profile
+# splits are NS/WS seconds and any split with a phase under the 10s min green
+# is rejected as illegal; 30/30 is always included as the mandated reference
+python evaluation/fixed_time_control.py --splits 10/10 20/20 40/20 50/10 --seeds 0 1 2
+
+# Pool several training runs into one honest summary, then plot
+python analysis/aggregate_seeds.py --summary runs/evaluation/<a>/summary.csv \
+    runs/evaluation/<b>/summary.csv runs/evaluation/<c>/summary.csv \
+    --out analysis/multi_seed_summary.csv
+python analysis/plot_results.py --summary analysis/multi_seed_summary.csv
+```
+
+Run the standalone simulation without the agent:
+
+```bash
+sumo -c sumo/simulation.sumocfg
+sumo-gui -c sumo/simulation.sumocfg
+```
+
+### Tests
+
+```bash
+python -m pytest -q
+```
+
+---
+
+## Layout
+
+```
+architecture.md      full design spec, risks, and acceptance criteria
+configs/
+  sumo.yaml          TLS phases, min green 10s, 5s decision interval, demand profiles
+  dqn.yaml           network, optimizer, epsilon decay, training profile
+sumo/                net/edge/rou generators, baked network, sumocfg
+env/traci_env.py     TraCI lifecycle, 7-D state, reward, min-green interlock
+agent/               tabular + DQN agents
+training/            train_tabular.py, train_dqn.py
+evaluation/          evaluate.py, fixed_time_control.py
+analysis/            aggregate_seeds.py, plot_results.py
+tests/               33 tests, incl. min-green interlock regression
+```
+
+---
+
+## Two findings worth keeping
+
+Both of these produced results that looked convincing and were not real. They are
+written up in `architecture.md` §3.6, §5.2, §5.5 and §12 because the failure modes
+are easy to repeat.
+
+**1. A benchmark that can't tell RL from a hardcoded constant is worse than no
+benchmark.** The original spec asserted that the 5-second decision interval
+enforced minimum green. It doesn't — a switch was legal on every decision. The
+first trained DQN learned to alternate `101010…`, switching on 359 of 360
+decisions. Mean delay at a fixed-time signal is dominated by red-wait time (≈
+cycle/2), so the fastest legal policy simply minimised the cycle. A hand-written
+5s/5s program then *beat* the trained agent, 1.72s vs 1.77s. The fix was an explicit
+`min_green_seconds` interlock (10s): the action space stays frozen, illegal switches
+are refused as a real controller would refuse them, and the 7-D state already
+carries elapsed-phase-time so the agent can learn to hold a green open through a
+surge.
+
+**2. Raw MSE was the wrong progress metric for this reward.** Per-step reward is
+≈ −10 and `gamma` is 0.99, so the discounted horizon is 100 steps and the true Q is
+≈ −1000. MSE on targets that large sits in the hundreds no matter how well the
+network fits, so a healthy run shows loss climbing 115 → 1256 while return improves
+51% and mean Q falls monotonically to −613, tracking the analytic −968. It looks
+exactly like divergence. `loss / mean(Q²)` is flat at ≈ 2.9e-3 across every run, and
+that is the signal that actually separates scaling from divergence. TensorBoard now
+logs it as `agent/relative_error`.
+
+---
+
+## Limitations
+
+- **One intersection**, synthetic grid network. No network-wide coordination.
+- **No yellow/inter-green phase.** The 7-D state reserves a slot for emergency
+  vehicles but it is gated off in v1.0.
+- **Unseeded training variance is real.** Worst-of-three runs lose to the control
+  bar on `light` and `reversed`. Treat the per-run spread, not the mean, as the
+  result.
+- **v1.1 ablations not started:** Double DQN, Dueling DQN, Prioritized Experience
+  Replay. The vanilla DQN is the baseline they are meant to be measured against, so
+  the current numbers are the "before" picture.
+- The tabular Q-learning arm was dropped after it lost to the fixed-time control on
+  `light` and `surge`; its coarse state discretisation can't represent holding a
+  phase open. Code retained, see `architecture.md` §10.

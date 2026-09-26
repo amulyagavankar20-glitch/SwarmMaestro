@@ -14,26 +14,31 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 def plot_metric(df, metric, out_path):
     grouped = df.groupby(["agent_type", "demand_profile"])[metric].agg(["mean", "std", "count"])
-    agents = ["static", "tabular", "dqn"]
+    present = set(df["agent_type"].unique())
+    # Only plot arms that actually appear, and centre the bars on the ticks.
+    # Hardcoding three arms left the two-arm comparison sitting off-centre once
+    # the tabular arm was dropped.
+    agents = [a for a in ("static", "tabular", "dqn") if a in present]
+    agents += sorted(present - set(agents))
     profiles = sorted(df["demand_profile"].unique())
     x = np.arange(len(profiles))
-    width = 0.25
+    n = len(agents)
+    width = 0.8 / n
     fig, ax = plt.subplots(figsize=(10, 6))
     for i, agent in enumerate(agents):
-        if agent not in grouped.index.get_level_values(0):
-            continue
         means = [grouped.loc[(agent, p), "mean"] if (agent, p) in grouped.index else np.nan for p in profiles]
         stds = [grouped.loc[(agent, p), "std"] if (agent, p) in grouped.index else np.nan for p in profiles]
-        ax.bar(x + (i - 1) * width, means, width, yerr=stds, label=agent, capsize=3)
+        offset = (i - (n - 1) / 2) * width
+        ax.bar(x + offset, means, width, yerr=stds, label=agent, capsize=3)
     ax.set_xticks(x)
     ax.set_xticklabels(profiles)
-    ax.set_ylabel(metric)
+    ax.set_ylabel(f"mean {metric} (s, lower is better)")
     ax.set_title(f"{metric} by agent and demand profile (mean ± std)")
     ax.legend()
     fig.tight_layout()
     fig.savefig(out_path)
     plt.close(fig)
-    print(f"saved {out_path}")
+    print(f"saved {out_path}  (arms: {', '.join(agents)})")
 
 
 def main():

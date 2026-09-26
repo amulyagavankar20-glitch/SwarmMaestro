@@ -16,6 +16,9 @@ runs/
 # Generated plots
 analysis/plots/
 
+# SUMO writes tripinfo.xml next to the sumocfg on any standalone run
+sumo/tripinfo.xml
+
 # Editors / OS
 .vscode/
 .idea/

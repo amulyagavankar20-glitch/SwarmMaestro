@@ -1,12 +1,24 @@
-"""Three-way evaluation per architecture.md section 6.
+"""Agent evaluation per architecture.md section 6.
 
-Every arm of the comparison -- static fixed-time, tabular Q-learning and DQN
--- is executed here, in this process, over the identical seed x demand-profile
-matrix. That is deliberate: architecture.md section 3.6 states that a baseline
-which is not tested under identical conditions is not a fair comparison, and
-merging summaries produced by separate runs is exactly how that guarantee gets
-lost. Greedy policies only (eps = 0), and metrics come solely from parsed
+Every arm of the comparison -- static fixed-time and DQN -- is executed here,
+in this process, over the identical seed x demand-profile matrix. That is
+deliberate: architecture.md section 3.6 states that a baseline which is not
+tested under identical conditions is not a fair comparison, and merging
+summaries produced by separate runs is exactly how that guarantee gets lost.
+Greedy policies only (eps = 0), and metrics come solely from parsed
 tripinfo.xml, never from training logs.
+
+The tabular Q-learning arm was removed after it was measured and found not to
+be viable: it beat the best legal fixed-time program on the heavy profile only
+and was worse than a hand-tuned fixed program on both light and surge. Its
+coarse state discretisation cannot represent holding a green open through a
+surge, which is the one thing the surge profile demands.
+
+Beating the static column is NOT sufficient evidence that the DQN learned
+anything. The 30s/30s program architecture.md section 3.6 mandates is a weak
+comparator: a hand-tuned fixed program is several times better on every
+profile. Run evaluation/fixed_time_control.py and compare against the best
+legal fixed program instead.
 """
 
 import argparse
@@ -17,16 +29,14 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from agent.dqn_agent import DQNAgent
-from agent.tabular_agent import TabularAgent
 from common.config import dump_yaml, load_cfg
 from common.run import MetricsWriter, new_run
 from common.tripinfo import aggregate, parse_tripinfo
 from env.traci_env import TraciEnv
 
 STATIC = "static"
-TABULAR = "tabular"
 DQN = "dqn"
-AGENT_TYPES = [STATIC, TABULAR, DQN]
+AGENT_TYPES = [STATIC, DQN]
 
 SUMMARY_FIELDS = [
     "agent_type",
@@ -46,10 +56,7 @@ def make_agent(agent_type, model_dir):
     The model must come from the training run, not the evaluation run: the
     evaluation directory has no model/ subdirectory.
     """
-    if agent_type == TABULAR:
-        agent = TabularAgent(load_cfg("tabular.yaml"))
-        agent.load(Path(model_dir) / "model" / "agent.pkl")
-    elif agent_type == DQN:
+    if agent_type == DQN:
         agent = DQNAgent(load_cfg("dqn.yaml"))
         agent.load(Path(model_dir) / "model" / "agent.pt")
     else:
@@ -137,8 +144,8 @@ def report(rows):
     import statistics
 
     print()
-    print("Three-way comparison (mean +/- std over seeds, from tripinfo.xml)")
-    print(f"{'profile':<8}{'static':>18}{'tabular':>18}{'dqn':>18}")
+    print("Agent comparison (mean +/- std over seeds, from tripinfo.xml)")
+    print(f"{'profile':<8}{'static':>18}{'dqn':>18}")
     profiles = sorted({r["demand_profile"] for r in rows})
     for profile in profiles:
         cells = []
@@ -159,13 +166,14 @@ def report(rows):
                 cells.append(f"{mean:>11.2f} +/-{std:<5.2f}")
         print(f"{profile:<8}" + "".join(cells))
     print()
-    print("Lower mean_waiting_time is better. DQN and tabular are only")
-    print("meaningful if they beat the static column.")
+    print("Lower mean_waiting_time is better. Beating the static column is NOT")
+    print("sufficient: the mandated 30s/30s program is a weak comparator. Run")
+    print("evaluation/fixed_time_control.py and compare the DQN against the")
+    print("best legal fixed-time program.")
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Three-way evaluation per architecture section 6.")
-    parser.add_argument("--tabular-dir", required=True, help="runs/tabular/<ts> dir holding the trained model")
+    parser = argparse.ArgumentParser(description="Agent evaluation per architecture section 6.")
     parser.add_argument("--dqn-dir", required=True, help="runs/dqn/<ts> dir holding the trained model")
     parser.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
     parser.add_argument("--profiles", nargs="+", default=["light", "heavy", "surge"])
@@ -187,7 +195,7 @@ def main():
     env = TraciEnv(sumo_cfg, reward_cfg)
     rows = []
     try:
-        model_dirs = {STATIC: None, TABULAR: args.tabular_dir, DQN: args.dqn_dir}
+        model_dirs = {STATIC: None, DQN: args.dqn_dir}
         for agent_type in AGENT_TYPES:
             rows.extend(
                 evaluate(
@@ -204,7 +212,7 @@ def main():
         metrics.close()
         env.close()
 
-    # Written once, after all three arms, so no arm can overwrite another.
+    # Written once, after every arm, so no arm can overwrite another.
     write_summary(rows, run_dir / "summary.csv")
     report(rows)
     print(f"evaluation written to {run_dir}")

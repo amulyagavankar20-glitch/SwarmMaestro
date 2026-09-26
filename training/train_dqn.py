@@ -55,6 +55,17 @@ def train(episodes, seed_base, run_dir):
             state = next_state
         env.close()
         mean_loss = loss_sum / loss_count if loss_count else 0.0
+        mean_q = agent.mean_q_value()
+        # Raw MSE is not interpretable as a progress signal here. Per-step
+        # reward is about -10 and gamma is 0.99, so the discounted horizon is
+        # 100 steps and the true Q is around -1000. MSE on targets of that
+        # magnitude sits in the hundreds no matter how well the net fits, so
+        # loss climbs from ~115 to ~1100 over a run in which return improves
+        # 51% and Q converges smoothly toward the analytic value. Dividing by
+        # mean(Q^2) gives a scale-free relative error that is flat (~2.9e-3)
+        # across the whole run, which is what actually distinguishes healthy
+        # scaling from divergence. See architecture.md section 12.
+        relative_error = mean_loss / (mean_q * mean_q) if mean_q else 0.0
         if tb_writer is not None:
             # architecture.md section 7 names loss, Q-values and epsilon as the
             # three signals to track during DQN training.
@@ -62,10 +73,12 @@ def train(episodes, seed_base, run_dir):
             tb_writer.add_scalar("agent/epsilon", agent.epsilon, episode)
             tb_writer.add_scalar("agent/gradient_steps", agent._gradient_steps, episode)
             tb_writer.add_scalar("agent/loss", mean_loss, episode)
-            tb_writer.add_scalar("agent/mean_q", agent.mean_q_value(), episode)
+            tb_writer.add_scalar("agent/mean_q", mean_q, episode)
+            tb_writer.add_scalar("agent/relative_error", relative_error, episode)
         print(
             f"episode {episode}: return={total_reward:.2f} eps={agent.epsilon:.3f} "
-            f"loss={mean_loss:.4f} buffer={len(agent.replay_buffer)}"
+            f"loss={mean_loss:.4f} rel_err={relative_error:.2e} "
+            f"buffer={len(agent.replay_buffer)}"
         )
     writer.close()
     if tb_writer is not None:
@@ -77,13 +90,19 @@ def train(episodes, seed_base, run_dir):
 def main():
     parser = argparse.ArgumentParser(description="Train the DQN agent.")
     parser.add_argument("--episodes", type=int, default=None)
+    parser.add_argument(
+        "--seed", type=int, default=None,
+        help="base seed for the training run; each episode derives its own "
+             "demand seed as seed*1000 + episode. Overridable so results can "
+             "be shown not to depend on a single training run.",
+    )
     args = parser.parse_args()
     dqn_cfg = load_cfg("dqn.yaml")
     episodes = args.episodes or int(dqn_cfg.training.episodes)
-    seed = int(dqn_cfg.training.seed)
+    seed = int(dqn_cfg.training.seed) if args.seed is None else args.seed
     run_dir = new_run("dqn")
     train(episodes, seed, run_dir)
-    print(f"dqn agent saved to {run_dir}")
+    print(f"dqn agent saved to {run_dir} (training seed {seed})")
 
 
 if __name__ == "__main__":

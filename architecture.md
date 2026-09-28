@@ -177,7 +177,7 @@ Travel-time and emergency-response terms are **config-gated, default off** — a
 - Experience replay (breaks temporal correlation)
 - Target network, synced every K decisions (config: `agent.target_sync_interval`)
 - Epsilon decay: start 1.0 → floor 0.05
-- **Raw MSE is not a progress signal on this reward and must not be read as one.** Per-step reward is ≈ −10 and `gamma` is 0.99, so the discounted horizon is 100 steps and the true Q is ≈ −1000. MSE on targets of that magnitude sits in the hundreds no matter how well the network fits. In a healthy run loss climbs 115 → 1256 while return improves 51% and mean Q falls monotonically to −613, tracking the analytic −968. Log `agent/relative_error` = `loss / mean(Q²)`, which stays flat at ≈ 2.9e-3 and is the signal that actually separates scaling from divergence. See §12.
+- **Raw MSE is not a progress signal on this reward and must not be read as one.** The converged per-step reward is ≈ −10.2 and `gamma` is 0.99, so the discounted horizon is 100 steps and the analytic Q for a stationary policy is ≈ −1019. MSE on targets of that magnitude sits in the thousands no matter how well the network fits. Across the three reported runs, `agent/loss` runs 990→1057, 1100→1220 and 1219→1006 (peaks 1378 / 1391 / 1492) while episode return improves 53.9% / 60.2% / 54.0% — it looks exactly like divergence. `agent/mean_q` descends to −624 / −652 / −653 but is not strictly monotonic (~49 upward moves per run) and sits ~36% short of the analytic value, which is expected under a still-changing policy. Log `agent/relative_error` = `loss / mean(Q²)`, flat at ≈ 3.0e-3 (medians 3.04e-3, 2.98e-3, 2.99e-3), and that is the signal that actually separates scaling from divergence. The earliest reported run predates this metric and has no such tag. See §12.
 - **Double DQN, Dueling DQN, Huber loss and Prioritized Experience Replay are future enhancements, deliberately not implemented.** They were prototyped and unit-tested, then removed, because none of them is an ingredient the learning process needs: DQN in `agent/dqn_agent.py` trains and learns without them, and every result in §11 comes from that agent alone. Removing them cost 18 tests and one file. The reasoning behind the decision to keep them out:
   - **The expected gain is small for this problem.** Dueling's advantage stream exists to separate actions in a large action space; this intersection has exactly two actions (`keep`, `switch`), so there is little for it to disentangle.
   - **The state is already near-tabular.** Four normalised queue counts, a scalar phase and an elapsed scalar make the problem close to a lookup table, which is the regime where vanilla DQN already captures most of the available signal.
@@ -299,7 +299,7 @@ swarmmaestro/
 │   └── make_demo.py             # headless GIF renderer
 ├── common/
 │   ├── config.py, run.py, traci_access.py, tripinfo.py
-├── tests/                       # 51 tests
+├── tests/                       # 33 tests, incl. 1 real-TraCI end-to-end
 ├── architecture.md
 └── README.md
 ```
@@ -335,11 +335,44 @@ regenerated every run and are gitignored.
 **Future enhancements (not implemented, and not required for anything in §11):**
 - Double DQN, Dueling DQN, PER — **removed from the codebase, see §5.5 for why.** The wording here used to be "not optional wishlist", which was wrong twice over: they are not needed to train or to learn, and they are not small.
 
-**Optional / later iterations:**
-- Emergency vehicle priority (state dim 6 activation)
+**Deferred items, with the reason each was deferred.** These were considered and
+set aside deliberately, not overlooked. The binding constraint in every case is
+that the first two invalidate the trained models, and §6 demands that a result be
+beaten by a control before it counts — so re-validating is most of the work.
+
+- **Yellow / inter-green phase.** The cost is not "add a phase". The action space
+  is binary (`keep`, `switch`) and the phase set has two members; a yellow phase
+  makes it three, changes the transition structure, and requires the agent to
+  decide when to *enter* it. It also breaks the minimum-green interlock, which is
+  defined over green and has no meaning during yellow. All three trained models
+  would be invalid and v1.0 would have to be re-validated from scratch against a
+  control bar that also has to be rebuilt with yellow. Deferred as
+  freeze-violating (§5.1).
+- **Multi-intersection scaling.** Per-intersection state is 4 queues + phase +
+  elapsed + emergency. Either one agent per intersection, which is N independent
+  copies and yields no coordination benefit, or one agent over N intersections,
+  which grows state to 4N and the action space to N, invalidating every model
+  again. It also needs a rewritten SUMO network and, critically, a
+  *multi-intersection fixed-time control* — without it there is no bar, which is
+  exactly the §3.6 mistake. Inter-agent communication is out of scope below.
+  Deferred as freeze-violating.
+- **Emergency-vehicle priority.** The cheapest of these — state dim 6 already
+  exists and is hardcoded `0`. But the reward is currently pure cost
+  (`-Δwait - λΣqueue`), so preemption needs a *reward redesign*, and preemption
+  also conflicts with the minimum-green interlock: you'd have to break a green
+  early. Additive in interface terms, not in results terms. Deferred until a
+  preemption policy and its reward are specified.
+- **Tabular Q-learning with finer buckets.** The only one with no interface
+  consequence. The arm was dropped because its coarse discretisation (`elapsed`
+  buckets of [0, 0.33, 0.66, 1.0] over a 60 s normalisation) cannot represent
+  "hold this green open through a surge", which is what the `surge` profile
+  demands. Finer buckets target that failure directly. Deferred because the DQN
+  already clears the control bar, so improving an arm that was dropped for being
+  worse has low value; the comparison it buys is a nice-to-have.
+
+**Optional / later iterations (no analysis attached; listed in the original spec):**
 - Vehicle rerouting actions
 - Toll booths / road sensors
-- Multi-intersection scaling (per §1.3 topology)
 - Live web dashboard beyond SUMO-GUI + matplotlib
 
 Explicitly out of scope: multi-agent RL with inter-agent communication.

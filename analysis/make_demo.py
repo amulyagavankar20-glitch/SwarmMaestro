@@ -17,6 +17,7 @@ rescale to flatter out a spike.
 """
 
 import argparse
+import csv
 import sys
 from pathlib import Path
 
@@ -44,7 +45,14 @@ GREEN, RED, AMBER, INK, PAPER = "#2fbf71", "#e5484d", "#f5a524", "#1c2733", "#f7
 
 
 def rollout(dqn_dir, profile, seed):
-    """Run one greedy episode, recording a frame per agent decision."""
+    """Run one greedy episode, recording a frame per agent decision.
+
+    Returns (frames, stats). `stats` carries the policy-behaviour numbers the
+    README quotes — NS green share, switch count, refused switches — so those
+    claims are reproducible from a committed artefact instead of being
+    observations from a terminal. These are TraCI-side quantities, deliberately
+    kept out of evaluation/summary.csv, which is sourced only from tripinfo.xml.
+    """
     agent = DQNAgent(load_cfg("dqn.yaml"))
     agent.load(Path(dqn_dir) / "model" / "agent.pt")
     env = TraciEnv(load_cfg("sumo.yaml"), load_cfg("reward.yaml"))
@@ -65,7 +73,25 @@ def rollout(dqn_dir, profile, seed):
             }
         )
     env.close()
-    return frames
+
+    # Each decision represents one interval of the phase that was live at its
+    # start, so the share of decisions spent in each phase is the time share.
+    total = len(frames)
+    ns = sum(1 for f in frames if f["phase"] == 0)
+    switches = sum(
+        1 for prev, cur in zip(frames, frames[1:]) if prev["phase"] != cur["phase"]
+    )
+    stats = {
+        "profile": profile,
+        "seed": seed,
+        "decisions": total,
+        "ns_green_share": round(ns / total, 4) if total else 0.0,
+        "n_switches": switches,
+        "n_blocked": sum(1 for f in frames if f["blocked"]),
+        "mean_ns_queue": round(sum(f["queues"][0] + f["queues"][1] for f in frames) / total, 2) if total else 0.0,
+        "mean_ew_queue": round(sum(f["queues"][2] + f["queues"][3] for f in frames) / total, 2) if total else 0.0,
+    }
+    return frames, stats
 
 
 def draw_intersection(ax):
@@ -206,13 +232,24 @@ def main():
     args = ap.parse_args()
 
     min_green = float(load_cfg("sumo.yaml").traffic_light.get("min_green_seconds", 0.0) or 0.0)
+    stats_rows = []
     for profile in args.profiles:
-        frames = rollout(args.dqn_dir, profile, args.seed)
+        frames, stats = rollout(args.dqn_dir, profile, args.seed)
+        stats_rows.append(stats)
         if len(frames) > args.max_frames:
             idx = np.linspace(0, len(frames) - 1, args.max_frames).round().astype(int)
             frames = [frames[j] for j in idx]
         render(frames, profile, Path(args.outdir) / f"dqn_{profile}.gif",
                args.fps, min_green)
+
+    outdir = Path(args.outdir)
+    outdir.mkdir(parents=True, exist_ok=True)
+    stats_path = outdir / "demo_stats.csv"
+    with open(stats_path, "w", newline="", encoding="utf-8") as fh:
+        writer = csv.DictWriter(fh, fieldnames=list(stats_rows[0].keys()))
+        writer.writeheader()
+        writer.writerows(stats_rows)
+    print(f"saved {stats_path}")
 
 
 if __name__ == "__main__":

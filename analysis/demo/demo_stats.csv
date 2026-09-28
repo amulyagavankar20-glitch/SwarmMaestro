@@ -1,0 +1,3 @@
+profile,seed,decisions,ns_green_share,n_switches,n_blocked,mean_ns_queue,mean_ew_queue
+surge,0,360,0.7778,80,19,3.83,0.81
+reversed,0,360,0.4889,171,89,0.61,5.83

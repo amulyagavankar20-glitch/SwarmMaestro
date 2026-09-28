@@ -67,6 +67,11 @@ than just watching:
 | surge (NS-heavy)     | 3.8 | 0.8 | **78%** | 80 |
 | reversed (EW-heavy) | 0.6 | 5.8 | **49%** | 171 |
 
+Reproduce with `python analysis/make_demo.py --dqn-dir runs/dqn/<run-id>`, which
+writes [`analysis/demo/demo_stats.csv`](analysis/demo/demo_stats.csv). These are
+TraCI-side policy statistics, so they are deliberately *not* in `summary.csv`,
+which is sourced only from `tripinfo.xml` per §6.
+
 On `surge` the agent gives north-south 78% of the green and switches 80 times.
 Flip the demand and it hands the green over — NS drops to 49%, essentially a
 dead split, and switch count more than doubles to 171 as it actively hunts the
@@ -91,21 +96,46 @@ pip install -r requirements.txt
 SUMO must be on `PATH` (`sumo` and `netconvert`), or set `SUMO_HOME`. On Windows the
 default install lives in `C:\Program Files (x86)\Eclipse\Sumo\`.
 
-> **Windows note:** Smart App Control is **not** a blocker at its default setting.
-> SAC is three-state, read from
-> `HKLM:\SYSTEM\CurrentControlSet\Control\CI\Policy\VerifiedAndReputablePolicyState`:
+> **Windows note: Smart App Control must be `Evaluation` (the default) or `Off`.**
+> It must **not** be `On`/enforcement — that state blocks SUMO.
 >
-> | value | state | effect on SUMO |
+> The reason is the binaries, not the project. `sumo.exe` and `sumo-gui.exe` shipped
+> by the Eclipse SUMO installer are **unsigned** (`Get-AuthenticodeSignature` returns
+> `NotSigned`). Smart App Control enforces a signature-or-reputation requirement, so
+> in enforcement mode it refuses to launch them.
+>
+> | state | read from | effect on SUMO |
 > |---|---|---|
-> | `0` | off | runs, no logging |
-> | `1` | **evaluation (default)** | **runs normally**, logs what it would block |
-> | `2` | enforcement | untested here; unsigned DLLs (`zstd.dll`, `jpeg.dll`, `libssl.dll`) are likely blocked |
+> | `0` | `Off` | runs |
+> | `1` | **`Evaluation` (default)** | **runs normally**, logs 3077 events for the unsigned binaries |
+> | `2` | `On` (enforcement) | **`sumo.exe` / `sumo-gui.exe` blocked** — verified 2026-09-28 |
 >
-> At `1` SAC logs 3077 events naming `sumo.exe` and those DLLs as failing signing
-> requirements, but nothing is enforced — a 600s run completed with 362 trips and
-> zero blocks. The log entries look alarming and are not failures. Only `2` is a
-> real risk, and it needs a reboot to enter or leave. There is no per-app exclusion
-> if you do enable it.
+> The 3077 / 3118 entries in
+> `Microsoft-Windows-CodeIntegrity/Operational` are therefore ambiguous on their own:
+> a 3077 that appears *with no* 3118 is Evaluation logging and is harmless; a 3118
+> "Smart App Control Block" means the file genuinely was blocked and SUMO will not
+> start. Check for 3118, or simply run `sumo -v`.
+>
+> If SUMO is blocked:
+>
+> ```powershell
+> # elevated PowerShell
+> Get-MpComputerStatus | Select-Object SmartAppControlState
+> sumo -v            # "Error: No network file" means it ran; "An Application Control
+>                    #  policy has blocked this file" means it did not
+> Set-MpPreference -EnableSmartAppControl Evaluation   # or Off
+> Restart-Computer
+> ```
+>
+> Two caveats learned the hard way:
+>
+> - There is **no per-app exclusion** in Smart App Control. It is all-or-nothing;
+>   per-path rules belong to AppLocker/WDAC, a different mechanism. If you need SAC
+>   enforcement plus SUMO, run SUMO under WSL instead.
+> - `HKLM:\SYSTEM\CurrentControlSet\Control\CI\Policy\VerifiedAndReputablePolicyState`
+>   was observed **disagreeing** with `Get-MpComputerStatus` during this investigation
+>   (registry said `1`, Defender said `On`, and files were being blocked). Trust
+>   `Get-MpComputerStatus` and an actual execution attempt over that registry value.
 
 ---
 
@@ -186,14 +216,31 @@ are refused as a real controller would refuse them, and the 7-D state already
 carries elapsed-phase-time so the agent can learn to hold a green open through a
 surge.
 
-**2. Raw MSE was the wrong progress metric for this reward.** Per-step reward is
-≈ −10 and `gamma` is 0.99, so the discounted horizon is 100 steps and the true Q is
-≈ −1000. MSE on targets that large sits in the hundreds no matter how well the
-network fits, so a healthy run shows loss climbing 115 → 1256 while return improves
-51% and mean Q falls monotonically to −613, tracking the analytic −968. It looks
-exactly like divergence. `loss / mean(Q²)` is flat at ≈ 2.9e-3 across every run, and
-that is the signal that actually separates scaling from divergence. TensorBoard now
-logs it as `agent/relative_error`.
+**2. Raw MSE was the wrong progress metric for this reward.** The converged
+per-step reward is ≈ −10.2 (mean over the last 20 episodes of the three reported
+runs) and `gamma` is 0.99, so the discounted horizon is 100 steps and the analytic
+Q for a stationary policy is ≈ −10.2 / 0.01 ≈ **−1019**. MSE on targets that
+magnitude sits in the thousands no matter how well the network fits, so a healthy
+run shows a large, non-monotone loss. Measured across the three reported runs
+(TensorBoard `agent/loss`):
+
+| run | first non-zero loss | last | peak | final `mean_q` | return ep0 → ep199 |
+|---|---|---|---|---|---|
+| `204534` | 990 | 1057 | 1378 | −624 | −7,811 → −3,598 (53.9%) |
+| `211222` | 1100 | 1220 | 1391 | −652 | −8,706 → −3,462 (60.2%) |
+| `212208` | 1219 | 1006 | 1492 | −653 | −8,077 → −3,715 (54.0%) |
+
+`agent/mean_q` descends smoothly but is **not** strictly monotonic (≈49 upward
+toward-zero moves per run) and settles around **−650**, which is ~36% short of the
+analytic −1019. That gap is expected — the estimate is taken under a still-changing
+policy — but it does mean `mean_q` should be read as "getting closer, and in the
+right units", not as a converging-to-truth trace.
+
+`loss / mean(Q²)` is the signal that actually separates scaling from divergence. It
+is flat at **≈ 3.0e-3** (medians 3.04e-3, 2.98e-3, 2.99e-3; final values 2.9e-3,
+2.4e-3) on the two runs that log it. Note `204534` predates the metric and has no
+`agent/relative_error` tag, so "across every run" would be wrong. TensorBoard
+carries it as `agent/relative_error`.
 
 ---
 

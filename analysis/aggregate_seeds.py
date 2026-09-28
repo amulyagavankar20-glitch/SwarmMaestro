@@ -14,7 +14,13 @@ triple-count the baseline and shrink its apparent variance.
 import argparse
 import pandas as pd
 
-METRICS = ["mean_waiting_time", "mean_time_loss", "mean_duration", "switches"]
+# Columns to pool are whatever the evaluation run wrote, minus the bookkeeping
+# this script adds. A previous version kept a hardcoded METRICS list that
+# included a "switches" column summary.csv never had; the constant was dead code
+# and would have misdescribed the schema to the next reader. summary.csv is
+# tripinfo-sourced by design, so policy-behaviour columns such as switch counts
+# live in analysis/demo/demo_stats.csv instead.
+EXCLUDED = ("source_run", "std", "count")
 
 
 def main():
@@ -39,7 +45,7 @@ def main():
 
     non_static = pooled[pooled["agent_type"] != "static"]
     static = pooled[pooled["agent_type"] == "static"].drop_duplicates(
-        subset=[c for c in pooled.columns if c not in ("source_run", "std", "count")]
+        subset=[c for c in pooled.columns if c not in EXCLUDED]
     )
     pooled = pd.concat([non_static, static], ignore_index=True).sort_values(
         ["demand_profile", "agent_type", "source_run"]

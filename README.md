@@ -205,9 +205,12 @@ logs it as `agent/relative_error`.
 - **Unseeded training variance is real.** Worst-of-three runs lose to the control
   bar on `light` and `reversed`. Treat the per-run spread, not the mean, as the
   result.
-- **v1.1 ablations not started:** Double DQN, Dueling DQN, Prioritized Experience
-  Replay. The vanilla DQN is the baseline they are meant to be measured against, so
-  the current numbers are the "before" picture.
+- **Double DQN, Dueling DQN and PER are not implemented, and are not needed.** The
+  agent in `agent/dqn_agent.py` trains and learns without them, and every number on
+  this page comes from it. They were prototyped and then removed: with only two
+  actions there is little for Dueling's advantage stream to separate, and a valid
+  3-seed sweep would cost ~3h to produce differences likely smaller than the
+  training-run spread measured in §6. Rationale in `architecture.md` §5.5.
 - The tabular Q-learning arm was dropped after it lost to the fixed-time control on
   `light` and `surge`; its coarse state discretisation can't represent holding a
   phase open. Code retained, see `architecture.md` §10.

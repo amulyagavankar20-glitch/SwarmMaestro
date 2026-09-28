@@ -4,7 +4,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from agent.ablation_agent import AblatedAgent
 from agent.dqn_agent import DQNAgent
 from common.config import dump_yaml, load_cfg
 from common.run import MetricsWriter, new_run
@@ -16,32 +15,13 @@ except ImportError:
     SummaryWriter = None
 
 
-VARIANTS = {
-    "vanilla": {},
-    "dueling": {"dueling": True},
-    "double": {"double": True},
-    "huber": {"huber": True},
-    "per": {"per": True},
-    "dueling+double": {"dueling": True, "double": True},
-}
-
-
-def train(episodes, seed_base, run_dir, variant="vanilla"):
+def train(episodes, seed_base, run_dir):
     sumo_cfg = load_cfg("sumo.yaml")
     reward_cfg = load_cfg("reward.yaml")
     dqn_cfg = load_cfg("dqn.yaml")
     profile = dqn_cfg.training.profile
-    if variant not in VARIANTS:
-        raise SystemExit(
-            f"unknown variant {variant!r}; choose from {sorted(VARIANTS)}"
-        )
-    # AblatedAgent with no flags is the vanilla agent (pinned by
-    # tests/test_ablations.py), so every arm goes through one code path and the
-    # vanilla arm is a fair control rather than a separate code path that might
-    # have drifted.
-    agent = AblatedAgent(dqn_cfg, **VARIANTS[variant])
+    agent = DQNAgent(dqn_cfg)
     env = TraciEnv(sumo_cfg, reward_cfg)
-    run_dir.mkdir(parents=True, exist_ok=True)
     writer = MetricsWriter(run_dir / "metrics.csv")
     tb_writer = SummaryWriter(str(run_dir / "tensorboard")) if SummaryWriter is not None else None
     for episode in range(episodes):
@@ -104,9 +84,6 @@ def train(episodes, seed_base, run_dir, variant="vanilla"):
     if tb_writer is not None:
         tb_writer.close()
     agent.save(run_dir / "model" / "agent.pt")
-    # The variant is recorded next to the checkpoint so evaluation can rebuild
-    # the same network/buffer class without relying on the directory name.
-    (run_dir / "model" / "agent.variant").write_text(variant + "\n", encoding="utf-8")
     dump_yaml(dict(dqn_cfg), run_dir / "cfg_snapshot.yaml")
 
 
@@ -119,19 +96,13 @@ def main():
              "demand seed as seed*1000 + episode. Overridable so results can "
              "be shown not to depend on a single training run.",
     )
-    parser.add_argument(
-        "--variant", default="vanilla", choices=sorted(VARIANTS),
-        help="v1.1 architecture ablation (architecture.md section 5.5). "
-             "'vanilla' is the unchanged baseline every other arm is compared "
-             "against.",
-    )
     args = parser.parse_args()
     dqn_cfg = load_cfg("dqn.yaml")
     episodes = args.episodes or int(dqn_cfg.training.episodes)
     seed = int(dqn_cfg.training.seed) if args.seed is None else args.seed
     run_dir = new_run("dqn")
-    train(episodes, seed, run_dir, variant=args.variant)
-    print(f"dqn agent saved to {run_dir} (training seed {seed}, variant {args.variant})")
+    train(episodes, seed, run_dir)
+    print(f"dqn agent saved to {run_dir} (training seed {seed})")
 
 
 if __name__ == "__main__":

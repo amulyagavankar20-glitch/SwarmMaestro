@@ -55,44 +55,12 @@ def make_agent(agent_type, model_dir):
 
     The model must come from the training run, not the evaluation run: the
     evaluation directory has no model/ subdirectory.
-
-    The architecture variant is reconstructed from the checkpoint, so a Dueling
-    or PER model is evaluated with the same network and buffer class it was
-    trained with. Rebuilding every arm as a plain DQNAgent would silently
-    fail to load the Dueling state dict and, for PER, would not reproduce the
-    training-time sampling distribution.
     """
-    if agent_type != DQN:
-        return None
-    model_path = Path(model_dir) / "model" / "agent.pt"
-    variant = "vanilla"
-    saved = model_path.with_suffix(".variant")
-    if not saved.exists():
-        tag = Path(model_dir) / "variant.txt"
-        if tag.exists():
-            saved = tag
-    if saved.exists():
-        raw = saved.read_text(encoding="utf-8").strip()
-        if saved.suffix == ".txt":
-            variant = raw
-        else:
-            # Written alongside the checkpoint by train_dqn.py.
-            variant = raw or variant
-    dqn_cfg = load_cfg("dqn.yaml")
-    if variant in ("vanilla", ""):
-        agent = DQNAgent(dqn_cfg)
+    if agent_type == DQN:
+        agent = DQNAgent(load_cfg("dqn.yaml"))
+        agent.load(Path(model_dir) / "model" / "agent.pt")
     else:
-        from agent.ablation_agent import AblatedAgent
-        from training.train_dqn import VARIANTS
-
-        flags = VARIANTS.get(variant)
-        if flags is None:
-            raise SystemExit(
-                f"model in {model_dir} is variant {variant!r}, which is not a "
-                f"known ablation; known: {sorted(VARIANTS)}"
-            )
-        agent = AblatedAgent(dqn_cfg, **flags)
-    agent.load(model_path)
+        return None
     return agent
 
 

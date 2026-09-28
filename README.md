@@ -246,18 +246,72 @@ carries it as `agent/relative_error`.
 
 ## Limitations
 
+Read this section before quoting any number on this page.
+
+**Results**
+- **Not every training run wins.** Worst-of-three runs lose to the control bar on
+  `light` (2.41 vs 2.37) and `reversed` (6.90 vs 6.82). The average wins on all
+  four profiles; individual runs do not all win.
+- **Training-run variance dominates evaluation variance.** Up to **1.06s** spread
+  between training runs of the *same* configuration on `heavy`, against **0.16s**
+  within a run. Only `heavy` (−44%) and `surge` (−27%) are outside that noise;
+  `light` (−3%) and `reversed` (−5%) are not. Any single-run figure is optimistic.
+- **`mean_q` does not converge to the analytic value.** It settles near −650
+  against an analytic −1019, a ~36% gap, and is not monotonic. Read it as "moving
+  in the right direction and in the right units", not as a converging trace.
+- **`agent/relative_error` exists on only 2 of the 3 reported runs** — `204534`
+  predates the metric. Any "across all runs" statement about it is unsupported.
+
+**Scope**
 - **One intersection**, synthetic grid network. No network-wide coordination.
 - **No yellow/inter-green phase.** The 7-D state reserves a slot for emergency
-  vehicles but it is gated off in v1.0.
-- **Unseeded training variance is real.** Worst-of-three runs lose to the control
-  bar on `light` and `reversed`. Treat the per-run spread, not the mean, as the
-  result.
-- **Double DQN, Dueling DQN and PER are not implemented, and are not needed.** The
-  agent in `agent/dqn_agent.py` trains and learns without them, and every number on
-  this page comes from it. They were prototyped and then removed: with only two
-  actions there is little for Dueling's advantage stream to separate, and a valid
-  3-seed sweep would cost ~3h to produce differences likely smaller than the
-  training-run spread measured in §6. Rationale in `architecture.md` §5.5.
-- The tabular Q-learning arm was dropped after it lost to the fixed-time control on
-  `light` and `surge`; its coarse state discretisation can't represent holding a
-  phase open. Code retained, see `architecture.md` §10.
+  vehicles but it is gated off. The `simulation.sumocfg` warning about the missing
+  yellow phase is expected, not a bug.
+- **Observation is coarse.** State is 4 queue counts, current phase, elapsed time
+  in that phase, and an emergency flag. No vehicle-level detail, no upstream
+  look-ahead, no arrival-rate estimate.
+- **The reward is pure cost** (`-Δwait - λΣqueue`). Nothing explicitly rewards
+  throughput, so the agent is optimising the metric it is measured on and nothing
+  wider.
+- **The tabular Q-learning arm was dropped** after it lost to the fixed-time
+  control on `light` and `surge`; its coarse state discretisation cannot represent
+  holding a phase open. Code retained, see `architecture.md` §10.
+
+**Environment**
+- **Windows needs Smart App Control at `Evaluation` or `Off`.** In `On`/enforcement
+  the unsigned SUMO binaries are blocked and nothing runs. See the Windows note
+  above.
+- **The committed GIFs do not reproduce byte-for-byte** in this environment —
+  regeneration produced files ~10% larger from an identical deterministic greedy
+  rollout, implying a matplotlib/Pillow version difference. Regenerate on the
+  target machine if the demos are being submitted.
+
+**What is not claimed**
+- **No claim of "error free" or "bug free".** Every documented figure was
+  re-derived from a committed artefact and matches, and all 33 tests pass including
+  a real-SUMO end-to-end test — but that is absence of *known* defects, not absence
+  of defects. The two results in [Two findings worth keeping](#two-findings-worth-keeping)
+  were both strong-looking and both wrong; that is the standing risk, not a
+  historical anecdote.
+
+---
+
+## Future enhancements
+
+None of these are required to train, to learn, or to reproduce any result on this
+page. The first two are deferred because they would invalidate the trained models
+and the frozen 7-D state / `{keep, switch}` interface, so the cost is re-validating
+v1.0, not editing a file. Full rationale in `architecture.md` §10.
+
+| Enhancement | Why deferred |
+|---|---|
+| **Yellow / inter-green phase** | Binary actions become three, and the minimum-green interlock is *defined over green*, so it has no meaning during yellow. Invalidates all three models. |
+| **Multi-intersection scaling** | One agent per intersection gives no coordination benefit; one agent over N grows state to 4N and the action space to N. Also needs a multi-intersection fixed-time control, or there is no bar to beat — the §3.6 mistake repeated. |
+| **Emergency-vehicle priority** | Cheapest of these — state dim 6 already exists. But the reward is pure cost, so preemption needs a reward redesign, and preemption conflicts with the minimum-green interlock: it would have to break a green early. |
+| **Tabular Q-learning, finer buckets** | No interface consequence; the coarseness is the cause of its loss. Deferred because the DQN already clears the bar, so improving a worse arm is low value. |
+| **Double DQN / Dueling / PER** | Code was written, tested, then removed. With two actions Dueling's advantage stream has little to separate, and a valid 3-seed sweep (~3h) would produce differences likely smaller than the 1.06s training-run spread. See `architecture.md` §5.5. |
+| Vehicle rerouting actions, toll/sensor modelling, live dashboard | Listed in the original spec; no analysis attached. |
+
+If any of these become a hard requirement — for example a rubric that names Dueling
+or PER — the reinstatement path is documented: start from `DQNAgent`, add one flag
+at a time, and keep the vanilla arm as an in-repo control.
